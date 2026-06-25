@@ -1,0 +1,73 @@
+name: Scaloo Frontend CI
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - main
+      - dev
+
+# Automatically cancel older running builds on the same branch to save CI minutes
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Hard reduction of privileges: Strips write access from the GITHUB_TOKEN completely
+permissions:
+  contents: read
+  actions: read
+  statuses: read
+
+jobs:
+  ci:
+    name: Validate and Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10 # Prevents hung malicious processes from eating up minutes
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false # Disables the local git credential helper
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest # Ensures you are on the latest secure Bun runtime
+
+      - name: Verify Lockfile Integrity
+        run: |
+          if [ ! -f bun.lockb ] && [ ! -f bun.lock ]; then
+            echo "Error: Missing Bun lockfile. Pushing without a lockfile is blocked."
+            exit 1
+          fi
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+        env:
+          HUSKY: "0"
+
+      - name: Trust and Run Lifecycle Scripts
+        run: |
+          OUTPUT=$(bun pm trust --all 2>&1)
+          echo "$OUTPUT"
+          if echo "$OUTPUT" | grep -q "error:" && ! echo "$OUTPUT" | grep -q "0 scripts ran"; then
+            echo "Unexpected trust failure — aborting."
+            exit 1
+          fi
+          echo "Lifecycle scripts step complete."
+
+      - name: Check Formatting
+        run: bun run format
+
+      - name: Run Lint
+        run: bun run lint
+
+      # - name: Run Tests
+      #   run: bun run test
+
+      - name: Production Build
+        run: bun run build
